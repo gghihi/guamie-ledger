@@ -204,6 +204,17 @@ await call('B', 'POST', `/api/loans/${ra2}/confirm-repay`);
 const raPaid = (await call('A', 'GET', '/api/loans')).data.loans.filter((l) => [ra1, ra2].includes(l.id));
 check('全部已還：確認後還款人記成借出的人', raPaid.every((l) => l.status === 'paid' && l.repaidBy && l.repaidBy.id === (l.lender.id)), raPaid);
 
+// ───── 全部確認已還 ─────
+const ca = await newLoan('B', { item: '全確認一' });
+const cb = await newLoan('B', { item: '全確認二' });
+for (const x of [ca, cb]) { await call('A', 'POST', `/api/loans/${x}/approve`); await call('A', 'POST', `/api/loans/${x}/repay`); }
+const cx1 = await call('A', 'POST', '/api/loans/confirm-repay-all', { ids: [ca, cb] });
+check('自己標記的還款不能自己「全部確認」', cx1.status === 409, cx1.data);
+const cx2 = await call('B', 'POST', '/api/loans/confirm-repay-all', { ids: [ca, cb] });
+const cxAfter = (await call('A', 'GET', '/api/loans')).data.loans.filter((l) => [ca, cb].includes(l.id));
+check('對方「全部確認已還」→ 全部變已還', cx2.status === 200 && cx2.data.confirmed === 2 && cxAfter.every((l) => l.status === 'paid'), cx2.data);
+check('沒給 ids → 400', (await call('B', 'POST', '/api/loans/confirm-repay-all', {})).status === 400);
+
 // ───── 未還的帳申請撤回（要對方同意）─────
 const wdL = await newLoan('B', { item: '撤回測試' });
 await call('A', 'POST', `/api/loans/${wdL}/approve`);

@@ -13,6 +13,7 @@ import { notifyLine } from './lineApi.js';
  *  repay_pending_many 一次標記多筆已還款（通知另一方，只送一則）
  *  repay_confirmed 還款已確認（通知標記的人）
  *  repay_declined  對方表示還沒收到還款（通知標記的人）
+ *  repay_confirmed_many 一次確認多筆還款（通知標記的人，只送一則）
  *  withdraw_requested 對方申請撤回「未還」的帳（請你同意或不同意）
  *  withdraw_approved  對方同意撤回（這筆已移除）
  *  withdraw_declined  對方不同意撤回（這筆維持未還）
@@ -24,6 +25,7 @@ const TEMPLATES = {
   repay_pending: (a, l) => `💰 ${a} 標記已還款：${l}，請確認`,
   repay_pending_many: (a, l, note) => `💰 ${a} 一次標記了 ${note} 已還款，請確認`,
   repay_confirmed: (a, l) => `🎉 ${a} 確認收到還款：${l}`,
+  repay_confirmed_many: (a, l, note) => `🎉 ${a} 一次確認收到 ${note} 還款`,
   repay_declined: (a, l, note) => `🤔 ${a} 表示還沒收到還款：${l}${note ? `（${note}）` : ''}`,
   withdraw_requested: (a, l) => `↩️ ${a} 想撤回這筆未還的帳：${l}，請到 APP 同意或不同意`,
   withdraw_approved: (a, l) => `✅ ${a} 同意撤回：${l}，這筆已移除`,

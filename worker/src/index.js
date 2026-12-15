@@ -13,7 +13,7 @@ import { subscribePush, unsubscribePush, testPush } from './push.js';
 import { lineWebhook, createBindCode, lineStatus, unbindLine } from './line.js';
 import {
   approveLoan, approveAll, rejectLoan, withdrawLoan, requestWithdraw, cancelWithdraw, approveWithdraw, declineWithdraw, resubmitLoan, deleteLoan, loanEvents,
-  requestRepay, repayAll, confirmRepay, cancelRepay, declineRepay, setRepayer,
+  requestRepay, repayAll, confirmRepayAll, confirmRepay, cancelRepay, declineRepay, setRepayer,
 } from './loanActions.js';
 
 async function health(request, env) {
@@ -77,6 +77,7 @@ const routes = {
   'POST /api/loans': createLoan,
   'POST /api/loans/approve-all': approveAll,
   'POST /api/loans/repay-all': repayAll,
+  'POST /api/loans/confirm-repay-all': confirmRepayAll,
 
   // 統整
   'GET /api/summary': getSummary,

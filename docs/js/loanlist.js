@@ -107,6 +107,7 @@ export function mountLoanList(container, ctx) {
     const current = TABS.find((t) => t.key === tab);
     const rows = loans.filter(current.match);
     const toApprove = loans.filter((l) => l.status === 'pending' && !l.createdByMe).length;
+    const toConfirm = loans.filter((l) => l.status === 'repay_pending' && l.repayRequestedByMe === false).length;
     const toRepay = loans.filter((l) => l.status === 'unpaid' && l.withdrawRequestedByMe === null).length;
     container.innerHTML = `
       <section class="card">
@@ -117,6 +118,7 @@ export function mountLoanList(container, ctx) {
           }).join('')}
         </div>
         ${tab === 'pending' && toApprove > 0 ? `<button class="btn approve-all" data-act="approve-all">全部同意（${toApprove} 筆）</button>` : ''}
+        ${tab === 'unpaid' && toConfirm > 0 ? `<button class="btn approve-all" data-act="confirm-repay-all">全部確認已還（${toConfirm} 筆）</button>` : ''}
         ${tab === 'unpaid' && toRepay > 0 ? `<button class="btn approve-all" data-act="repay-all">全部已還（${toRepay} 筆）</button>` : ''}
         ${rows.length ? `<ul class="loans">${rows.map(row).join('')}</ul>` : '<p class="hint center-text empty">這裡還沒有紀錄 🐑</p>'}
       </section>`;
@@ -134,7 +136,7 @@ export function mountLoanList(container, ctx) {
     if (!btn) return;
     const loan = loans.find((l) => l.id === btn.dataset.id);
     const handlers = {
-      approve, reject, withdraw, edit, delete: remove, detail, 'approve-all': approveAll, 'repay-all': repayAll,
+      approve, reject, withdraw, edit, delete: remove, detail, 'approve-all': approveAll, 'repay-all': repayAll, 'confirm-repay-all': confirmRepayAll,
       repay, 'confirm-repay': confirmRepay, 'cancel-repay': cancelRepay, 'decline-repay': declineRepay,
       'request-withdraw': requestWithdraw, 'cancel-withdraw': cancelWithdraw,
       'approve-withdraw': approveWithdraw, 'decline-withdraw': declineWithdraw,
@@ -273,6 +275,25 @@ export function mountLoanList(container, ctx) {
         playSound('coin');
         await refresh();
       });
+  }
+
+  /** 全部確認已還：一次確認所有「對方標記已還」的帳 */
+  async function confirmRepayAll(_l, btn) {
+    const list = loans.filter((x) => x.status === 'repay_pending' && x.repayRequestedByMe === false);
+    if (!list.length) return;
+    const total = list.reduce((s, x) => s + x.amount, 0);
+    const ok = await confirmDialog({
+      title: `全部確認已還 ${list.length} 筆？`,
+      message: `${list.map((x) => `・${x.item} ${money(x.amount)}`).join('\n')}\n\n合計 ${money(total)}\n\n確認後會移到「已還」，不再算進統整。`,
+      okText: '全部確認已還',
+    });
+    if (!ok) return;
+    await withBusy(btn, async () => {
+      const r = await api('/api/loans/confirm-repay-all', { method: 'POST', body: { ids: list.map((x) => x.id) } });
+      toast(`已確認 ${r.confirmed} 筆還款 🎉`, 'ok');
+      playSound('coin');
+      await refresh();
+    });
   }
 
   async function confirmRepay(l, btn) {

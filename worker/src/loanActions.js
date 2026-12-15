@@ -244,6 +244,51 @@ export async function confirmRepay(request, env, { id }) {
   return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
 }
 
+/**
+ * POST /api/loans/confirm-repay-all：一次確認多筆「對方標記的已還款」→ 全部變成已還
+ *  body.ids ：確認畫面上列出的那幾筆（只處理這些，避免確認後才冒出來的新標記被一起確認）
+ *  只通知對方一次
+ */
+export async function confirmRepayAll(request, env) {
+  const user = await requireUser(request, env);
+  const lc = await loadLedgerContext(env, user);
+  const body = await readJson(request).catch(() => ({}));
+  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(String))].slice(0, 200) : [];
+  if (!ids.length) throw new HttpError(400, '沒有要確認的紀錄', 'no_ids');
+
+  const marks = ids.map(() => '?').join(',');
+  const { results: rows } = await env.DB.prepare(
+    `SELECT * FROM loans WHERE ledger_id = ? AND status = 'repay_pending' AND repay_requested_by <> ? AND id IN (${marks})`,
+  ).bind(lc.ledgerId, user.id, ...ids).all();
+  if (rows.length !== ids.length) {
+    throw new HttpError(409, '有幾筆的狀態剛剛變了（可能對方已取消標記），請重新整理後再試', 'bad_state');
+  }
+
+  const now = nowIso();
+  const statements = [];
+  for (const row of rows) {
+    statements.push(
+      env.DB.prepare(
+        "UPDATE loans SET status = 'paid', paid_at = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'repay_pending' AND repay_requested_by <> ?",
+      ).bind(now, now, row.id, lc.ledgerId, user.id),
+      logEvent(env, row, user.id, 'confirm_repay', 'repay_pending', 'paid', '全部確認已還'),
+    );
+  }
+  await env.DB.batch(statements); // 全部一起成功或一起失敗
+
+  const total = rows.reduce((s, r) => s + Number(r.amount), 0);
+  const toUserId = rows[0].repay_requested_by;
+  if (rows.length === 1) {
+    notify(env, { type: 'repay_confirmed', toUserId, loanId: rows[0].id, actorId: user.id });
+  } else {
+    notify(env, {
+      type: 'repay_confirmed_many', toUserId, loanId: rows[0].id, actorId: user.id,
+      note: `${rows.length} 筆，合計 $${total.toLocaleString('en-US')}`,
+    });
+  }
+  return json(request, env, { ok: true, confirmed: rows.length, total });
+}
+
 /** POST /api/loans/:id/cancel-repay：標記的人按錯了，取消還款標記 → 回到未還 */
 export async function cancelRepay(request, env, { id }) {
   const user = await requireUser(request, env);
