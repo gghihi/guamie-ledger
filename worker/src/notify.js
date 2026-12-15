@@ -13,6 +13,9 @@ import { notifyLine } from './lineApi.js';
  *  repay_pending_many 一次標記多筆已還款（通知另一方，只送一則）
  *  repay_confirmed 還款已確認（通知標記的人）
  *  repay_declined  對方表示還沒收到還款（通知標記的人）
+ *  withdraw_requested 對方申請撤回「未還」的帳（請你同意或不同意）
+ *  withdraw_approved  對方同意撤回（這筆已移除）
+ *  withdraw_declined  對方不同意撤回（這筆維持未還）
  */
 const TEMPLATES = {
   new_pending: (a, l) => `📒 ${a} 記了一筆帳：${l}，等你確認`,
@@ -22,30 +25,34 @@ const TEMPLATES = {
   repay_pending_many: (a, l, note) => `💰 ${a} 一次標記了 ${note} 已還款，請確認`,
   repay_confirmed: (a, l) => `🎉 ${a} 確認收到還款：${l}`,
   repay_declined: (a, l, note) => `🤔 ${a} 表示還沒收到還款：${l}${note ? `（${note}）` : ''}`,
+  withdraw_requested: (a, l) => `↩️ ${a} 想撤回這筆未還的帳：${l}，請到 APP 同意或不同意`,
+  withdraw_approved: (a, l) => `✅ ${a} 同意撤回：${l}，這筆已移除`,
+  withdraw_declined: (a, l, note) => `🙅 ${a} 不同意撤回：${l}，維持未還${note ? `（${note}）` : ''}`,
 };
 
 /** 組出通知文字（查詢借款與操作者暱稱） */
-export async function buildMessage(env, { type, loanId, actorId, note }) {
+export async function buildMessage(env, { type, loanId, actorId, note, loanText: givenText }) {
   const row = await env.DB.prepare(
     `SELECT l.item, l.amount, m.nickname AS actor
        FROM loans l LEFT JOIN ledger_members m ON m.ledger_id = l.ledger_id AND m.user_id = ?
       WHERE l.id = ?`,
   ).bind(actorId, loanId).first();
-  if (!row || !TEMPLATES[type]) return null;
-  const loanText = `${row.item} $${Number(row.amount).toLocaleString('en-US')}`;
+  // 這筆已被移除（例如同意撤回）時，用呼叫端先備好的文字
+  if (!TEMPLATES[type] || (!row && !givenText)) return null;
+  const loanText = givenText || `${row.item} $${Number(row.amount).toLocaleString('en-US')}`;
   return {
     title: '呱咩小窩帳',
-    body: TEMPLATES[type](row.actor || '對方', loanText, note),
+    body: TEMPLATES[type]((row && row.actor) || '對方', loanText, note),
     url: env.FRONTEND_URL,
     tag: `loan-${loanId}`,
   };
 }
 
 /** 送出通知；在 Cloudflare 上會交給背景執行，不拖慢畫面 */
-export function notify(env, { type, toUserId, loanId, actorId, note = null }) {
+export function notify(env, { type, toUserId, loanId, actorId, note = null, loanText = null }) {
   const job = (async () => {
     try {
-      const message = await buildMessage(env, { type, loanId, actorId, note });
+      const message = await buildMessage(env, { type, loanId, actorId, note, loanText });
       if (!message) return;
       // 網頁推播與 LINE 同時送出，確保送達（LINE 超過每月免費額度時自動略過）
       await Promise.all([

@@ -150,6 +150,8 @@ function toLoan(r, meId) {
     creatorName: r.creator_name,
     rejectReason: r.reject_reason,
     repayRequestedByMe: r.repay_requested_by ? r.repay_requested_by === meId : null,
+    // 申請撤回中：null ＝ 沒有；true ＝ 我申請的；false ＝ 對方申請的
+    withdrawRequestedByMe: r.withdraw_requested_by ? r.withdraw_requested_by === meId : null,
     // 實際還款人（歷史紀錄用）；null ＝ 未指定
     repaidBy: r.repaid_by ? { id: r.repaid_by, name: r.repaid_by_name, isMe: r.repaid_by === meId } : null,
     category: r.category || '其他',

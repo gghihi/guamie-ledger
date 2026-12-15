@@ -162,13 +162,14 @@ export async function requestRepay(request, env, { id }) {
   const lc = await loadLedgerContext(env, user);
   const row = await loadLoanRow(env, lc, id);
   if (row.status !== 'unpaid') throw stateError(row, '標記還款');
+  if (row.withdraw_requested_by) throw new HttpError(409, '這筆正在申請撤回，請先等對方回覆或取消撤回', 'withdraw_pending');
   // 實際還款人（歷史紀錄的花費歸屬）：只能是這筆的借出人或欠款人；沒指定就是欠錢的人
   const body = await readJson(request).catch(() => ({}));
   const repaidBy = body && body.repaidBy ? String(body.repaidBy) : row.borrower_id;
   if (![row.lender_id, row.borrower_id].includes(repaidBy)) throw new HttpError(400, '還款人只能是這筆帳的兩個人之一', 'bad_repayer');
 
   const res = await env.DB.prepare(
-    "UPDATE loans SET status = 'repay_pending', repay_requested_by = ?, repaid_by = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'unpaid'",
+    "UPDATE loans SET status = 'repay_pending', repay_requested_by = ?, repaid_by = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'unpaid' AND withdraw_requested_by IS NULL",
   ).bind(user.id, repaidBy, nowIso(), id, lc.ledgerId).run();
   if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '標記還款');
   const note = repaidBy === row.borrower_id ? null : '由借出的人自己負擔';
@@ -193,7 +194,7 @@ export async function repayAll(request, env) {
 
   const marks = ids.map(() => '?').join(',');
   const { results: rows } = await env.DB.prepare(
-    `SELECT * FROM loans WHERE ledger_id = ? AND status = 'unpaid' AND id IN (${marks})`,
+    `SELECT * FROM loans WHERE ledger_id = ? AND status = 'unpaid' AND withdraw_requested_by IS NULL AND id IN (${marks})`,
   ).bind(lc.ledgerId, ...ids).all();
   if (rows.length !== ids.length) {
     throw new HttpError(409, '有幾筆的狀態剛剛變了（可能對方已處理），請重新整理後再試', 'bad_state');
@@ -275,6 +276,73 @@ export async function declineRepay(request, env, { id }) {
   if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '退回還款');
   await logEvent(env, row, user.id, 'decline_repay', 'repay_pending', 'unpaid', reason).run();
   notify(env, { type: 'repay_declined', toUserId: row.repay_requested_by, loanId: id, actorId: user.id, note: reason });
+  return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
+}
+
+// ───────── 未還的帳申請撤回（要對方同意）─────────
+
+/** POST /api/loans/:id/request-withdraw：任一方對「未還」的帳申請撤回，並通知對方 */
+export async function requestWithdraw(request, env, { id }) {
+  const user = await requireUser(request, env);
+  const lc = await loadLedgerContext(env, user);
+  const row = await loadLoanRow(env, lc, id);
+  if (row.status !== 'unpaid') throw stateError(row, '申請撤回');
+  if (row.withdraw_requested_by) throw new HttpError(409, '這筆已經在申請撤回了，請重新整理', 'bad_state');
+  const res = await env.DB.prepare(
+    "UPDATE loans SET withdraw_requested_by = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'unpaid' AND withdraw_requested_by IS NULL",
+  ).bind(user.id, nowIso(), id, lc.ledgerId).run();
+  if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '申請撤回');
+  await logEvent(env, row, user.id, 'request_withdraw', 'unpaid', 'unpaid').run();
+  notify(env, { type: 'withdraw_requested', toUserId: lc.partner.id, loanId: id, actorId: user.id });
+  return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
+}
+
+/** POST /api/loans/:id/cancel-withdraw：申請的人改變主意，取消申請 */
+export async function cancelWithdraw(request, env, { id }) {
+  const user = await requireUser(request, env);
+  const lc = await loadLedgerContext(env, user);
+  const row = await loadLoanRow(env, lc, id);
+  if (!row.withdraw_requested_by) throw stateError(row, '取消撤回申請');
+  if (row.withdraw_requested_by !== user.id) throw new HttpError(403, '只有申請撤回的人可以取消；你可以按「不同意」', 'not_allowed');
+  const res = await env.DB.prepare(
+    "UPDATE loans SET withdraw_requested_by = NULL, updated_at = ? WHERE id = ? AND ledger_id = ? AND withdraw_requested_by = ?",
+  ).bind(nowIso(), id, lc.ledgerId, user.id).run();
+  if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '取消撤回申請');
+  await logEvent(env, row, user.id, 'cancel_withdraw', row.status, row.status).run();
+  return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
+}
+
+/** POST /api/loans/:id/approve-withdraw：對方同意撤回 → 整筆移除，並通知申請的人 */
+export async function approveWithdraw(request, env, { id }) {
+  const user = await requireUser(request, env);
+  const lc = await loadLedgerContext(env, user);
+  const row = await loadLoanRow(env, lc, id);
+  if (!row.withdraw_requested_by) throw stateError(row, '同意撤回');
+  if (row.withdraw_requested_by === user.id) throw new HttpError(403, '自己申請的撤回要由對方同意喔', 'not_allowed');
+  const res = await env.DB.prepare(
+    "DELETE FROM loans WHERE id = ? AND ledger_id = ? AND status = 'unpaid' AND withdraw_requested_by = ?",
+  ).bind(id, lc.ledgerId, row.withdraw_requested_by).run();
+  if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '同意撤回');
+  await logEvent(env, row, user.id, 'withdraw', 'unpaid', null, '雙方同意撤回').run();
+  notify(env, { type: 'withdraw_approved', toUserId: row.withdraw_requested_by, loanId: id, actorId: user.id, loanText: `${row.item} $${Number(row.amount).toLocaleString('en-US')}` });
+  return json(request, env, { ok: true });
+}
+
+/** POST /api/loans/:id/decline-withdraw：對方不同意撤回 → 這筆維持未還，並通知申請的人 */
+export async function declineWithdraw(request, env, { id }) {
+  const user = await requireUser(request, env);
+  const lc = await loadLedgerContext(env, user);
+  const body = await readJson(request).catch(() => ({}));
+  const reason = cleanText(body.reason, 100) || null;
+  const row = await loadLoanRow(env, lc, id);
+  if (!row.withdraw_requested_by) throw stateError(row, '拒絕撤回');
+  if (row.withdraw_requested_by === user.id) throw new HttpError(403, '自己申請的撤回請用「取消申請」', 'not_allowed');
+  const res = await env.DB.prepare(
+    "UPDATE loans SET withdraw_requested_by = NULL, updated_at = ? WHERE id = ? AND ledger_id = ? AND withdraw_requested_by <> ?",
+  ).bind(nowIso(), id, lc.ledgerId, user.id).run();
+  if (!res.meta.changes) throw stateError(await loadLoanRow(env, lc, id), '拒絕撤回');
+  await logEvent(env, row, user.id, 'decline_withdraw', row.status, row.status, reason).run();
+  notify(env, { type: 'withdraw_declined', toUserId: row.withdraw_requested_by, loanId: id, actorId: user.id, note: reason });
   return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
 }
 

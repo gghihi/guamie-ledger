@@ -12,7 +12,7 @@ import { geminiTransport } from './parse/gemini.js';
 import { subscribePush, unsubscribePush, testPush } from './push.js';
 import { lineWebhook, createBindCode, lineStatus, unbindLine } from './line.js';
 import {
-  approveLoan, approveAll, rejectLoan, withdrawLoan, resubmitLoan, deleteLoan, loanEvents,
+  approveLoan, approveAll, rejectLoan, withdrawLoan, requestWithdraw, cancelWithdraw, approveWithdraw, declineWithdraw, resubmitLoan, deleteLoan, loanEvents,
   requestRepay, repayAll, confirmRepay, cancelRepay, declineRepay, setRepayer,
 } from './loanActions.js';
 
@@ -109,6 +109,10 @@ const paramRoutes = [
   ['POST', new RegExp(`^/api/loans/${ID}/approve$`), approveLoan],
   ['POST', new RegExp(`^/api/loans/${ID}/reject$`), rejectLoan],
   ['POST', new RegExp(`^/api/loans/${ID}/withdraw$`), withdrawLoan],
+  ['POST', new RegExp(`^/api/loans/${ID}/request-withdraw$`), requestWithdraw],
+  ['POST', new RegExp(`^/api/loans/${ID}/cancel-withdraw$`), cancelWithdraw],
+  ['POST', new RegExp(`^/api/loans/${ID}/approve-withdraw$`), approveWithdraw],
+  ['POST', new RegExp(`^/api/loans/${ID}/decline-withdraw$`), declineWithdraw],
   ['PUT', new RegExp(`^/api/loans/${ID}$`), resubmitLoan],
   ['DELETE', new RegExp(`^/api/loans/${ID}$`), deleteLoan],
   ['GET', new RegExp(`^/api/loans/${ID}/events$`), loanEvents],

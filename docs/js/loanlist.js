@@ -7,16 +7,19 @@ import { esc, money, prettyDate, toast, confirmDialog, openModal, withBusy, toda
 import { playSound } from './sound.js';
 
 const TABS = [
-  { key: 'pending', label: '待確認', statuses: ['pending', 'rejected'] },
-  { key: 'unpaid', label: '未還', statuses: ['unpaid', 'repay_pending'] },
-  { key: 'paid', label: '已還', statuses: ['paid'] },
+  { key: 'pending', label: '待確認', match: (l) => ['pending', 'rejected'].includes(l.status) },
+  { key: 'unpaid', label: '未還', match: (l) => (l.status === 'unpaid' && l.withdrawRequestedByMe === null) || l.status === 'repay_pending' },
+  // 「未還」的帳申請撤回中（要對方同意）：集中放這裡，避免和一般未還搞混
+  { key: 'withdraw', label: '撤回', match: (l) => l.status === 'unpaid' && l.withdrawRequestedByMe !== null },
+  { key: 'paid', label: '已還', match: (l) => l.status === 'paid' },
 ];
 
 const STATUS_NAME = { pending: '待確認', unpaid: '未還', repay_pending: '已還待確認', paid: '已還', rejected: '被否定' };
 const ACTION_NAME = {
   create: '記了這筆帳', approve: '同意了', reject: '否定了', resubmit: '修改後重送',
   withdraw: '撤回了', request_repay: '標記已還款', confirm_repay: '確認已還款',
-  cancel_repay: '取消了還款標記', decline_repay: '表示還沒收到還款', delete: '刪除了',
+  cancel_repay: '取消了還款標記', decline_repay: '表示還沒收到還款', request_withdraw: '申請撤回', cancel_withdraw: '取消了撤回申請',
+  decline_withdraw: '不同意撤回', delete: '刪除了',
 };
 
 /** ctx = { partner: { nickname } } */
@@ -32,6 +35,10 @@ export function mountLoanList(container, ctx) {
       case 'pending': return l.createdByMe ? '<span class="tag wait">等對方確認</span>' : '<span class="tag todo">等你確認</span>';
       case 'rejected': return '<span class="tag no">被否定</span>';
       case 'repay_pending': return l.repayRequestedByMe ? '<span class="tag wait">已還待確認</span>' : '<span class="tag todo">請確認還款</span>';
+      case 'unpaid':
+        if (l.withdrawRequestedByMe === true) return '<span class="tag wait">等對方同意撤回</span>';
+        if (l.withdrawRequestedByMe === false) return '<span class="tag todo">請決定要不要撤回</span>';
+        return '';
       case 'paid': return '<span class="tag">已還</span>';
       default: return '';
     }
@@ -51,8 +58,17 @@ export function mountLoanList(container, ctx) {
               <button class="btn tiny ghost danger" data-act="delete" data-id="${l.id}">刪除</button>`;
     }
     if (l.status === 'rejected') return `<small class="hint">已否定，等${esc(partner)}處理</small>`;
+    if (l.status === 'unpaid' && l.withdrawRequestedByMe === true) {
+      return `<small class="hint">等${esc(partner)}同意撤回</small>
+              <button class="btn tiny ghost" data-act="cancel-withdraw" data-id="${l.id}">取消申請</button>`;
+    }
+    if (l.status === 'unpaid' && l.withdrawRequestedByMe === false) {
+      return `<button class="btn tiny" data-act="approve-withdraw" data-id="${l.id}">同意撤回</button>
+              <button class="btn tiny ghost" data-act="decline-withdraw" data-id="${l.id}">不同意</button>`;
+    }
     if (l.status === 'unpaid') {
-      return `<button class="btn tiny" data-act="repay" data-id="${l.id}">已還款</button>`;
+      return `<button class="btn tiny" data-act="repay" data-id="${l.id}">已還款</button>
+              <button class="btn tiny ghost" data-act="request-withdraw" data-id="${l.id}">撤回</button>`;
     }
     if (l.status === 'repay_pending' && !l.repayRequestedByMe) {
       return `<button class="btn tiny" data-act="confirm-repay" data-id="${l.id}">確認已還</button>
@@ -89,14 +105,14 @@ export function mountLoanList(container, ctx) {
 
   function render() {
     const current = TABS.find((t) => t.key === tab);
-    const rows = loans.filter((l) => current.statuses.includes(l.status));
+    const rows = loans.filter(current.match);
     const toApprove = loans.filter((l) => l.status === 'pending' && !l.createdByMe).length;
-    const toRepay = loans.filter((l) => l.status === 'unpaid').length;
+    const toRepay = loans.filter((l) => l.status === 'unpaid' && l.withdrawRequestedByMe === null).length;
     container.innerHTML = `
       <section class="card">
         <div class="tabs" role="tablist">
           ${TABS.map((t) => {
-            const n = loans.filter((l) => t.statuses.includes(l.status)).length;
+            const n = loans.filter(t.match).length;
             return `<button role="tab" data-tab="${t.key}" class="${t.key === tab ? 'on' : ''}">${t.label}<span class="count">${n}</span></button>`;
           }).join('')}
         </div>
@@ -120,6 +136,8 @@ export function mountLoanList(container, ctx) {
     const handlers = {
       approve, reject, withdraw, edit, delete: remove, detail, 'approve-all': approveAll, 'repay-all': repayAll,
       repay, 'confirm-repay': confirmRepay, 'cancel-repay': cancelRepay, 'decline-repay': declineRepay,
+      'request-withdraw': requestWithdraw, 'cancel-withdraw': cancelWithdraw,
+      'approve-withdraw': approveWithdraw, 'decline-withdraw': declineWithdraw,
     };
     await handlers[btn.dataset.act]?.(loan, btn);
   });
@@ -220,7 +238,7 @@ export function mountLoanList(container, ctx) {
 
   /** 全部已還：列出所有「未還」，選誰出錢後一次標記；之後一樣要等對方確認 */
   function repayAll() {
-    const list = loans.filter((x) => x.status === 'unpaid');
+    const list = loans.filter((x) => x.status === 'unpaid' && x.withdrawRequestedByMe === null);
     if (!list.length) return;
     const total = list.reduce((s, x) => s + x.amount, 0);
     let payer = 'borrower';
@@ -303,6 +321,65 @@ export function mountLoanList(container, ctx) {
         await api(`/api/loans/${l.id}/decline-repay`, { method: 'POST', body: { reason: el.querySelector('#decline-reason').value.trim() } });
         close();
         toast('已退回，會通知對方', 'ok');
+        playSound('soft');
+        await refresh();
+      });
+  }
+
+  // ───── 未還的帳申請撤回（要對方同意）─────
+  async function requestWithdraw(l, btn) {
+    const ok = await confirmDialog({
+      title: '申請撤回這筆嗎？',
+      message: `${describe(l)}\n\n要等${partner}同意後，這筆才會被移除；在那之前它還是「未還」。`,
+      okText: '申請撤回',
+      cancelText: '先不要',
+    });
+    if (!ok) return;
+    await withBusy(btn, async () => {
+      await api(`/api/loans/${l.id}/request-withdraw`, { method: 'POST' });
+      toast(`已申請，等${partner}同意`, 'ok');
+      playSound('send');
+      await refresh();
+    });
+  }
+
+  async function cancelWithdraw(l, btn) {
+    const ok = await confirmDialog({ title: '取消撤回申請？', message: `${describe(l)}\n\n這筆會維持「未還」。`, okText: '取消申請', cancelText: '先不要' });
+    if (!ok) return;
+    await withBusy(btn, async () => {
+      await api(`/api/loans/${l.id}/cancel-withdraw`, { method: 'POST' });
+      toast('已取消撤回申請', 'ok');
+      playSound('soft');
+      await refresh();
+    });
+  }
+
+  async function approveWithdraw(l, btn) {
+    const ok = await confirmDialog({ title: '同意撤回這筆嗎？', message: `${describe(l)}\n\n同意後這筆會被移除，不再算進統整。`, okText: '同意撤回' });
+    if (!ok) return;
+    await withBusy(btn, async () => {
+      await api(`/api/loans/${l.id}/approve-withdraw`, { method: 'POST' });
+      toast('已同意，這筆已移除', 'ok');
+      playSound('approve');
+      await refresh();
+    });
+  }
+
+  function declineWithdraw(l) {
+    const { el, close } = openModal(`
+      <h2>不同意撤回？</h2>
+      <p>${esc(describe(l))}</p>
+      <label>說明（可不填）<input id="wd-reason" maxlength="100" placeholder="例如：這筆是真的，還沒還" /></label>
+      <p class="hint">這筆會維持「未還」，並通知${esc(partner)}。</p>
+      <div class="row">
+        <button class="btn ghost" data-close>先不要</button>
+        <button class="btn danger-fill" id="do-wd-decline">不同意</button>
+      </div>`);
+    el.querySelector('#do-wd-decline').onclick = (e) =>
+      withBusy(e.currentTarget, async () => {
+        await api(`/api/loans/${l.id}/decline-withdraw`, { method: 'POST', body: { reason: el.querySelector('#wd-reason').value.trim() } });
+        close();
+        toast('已回覆，會通知對方', 'ok');
         playSound('soft');
         await refresh();
       });

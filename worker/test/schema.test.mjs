@@ -103,7 +103,7 @@ test('刪除帳本時，該帳本的成員與借款一併清除（不會殘留�
 
 test('狀態紀錄接受「取消還款標記」「還沒收到」兩種新動作', () => {
   const db = freshDb();
-  for (const action of ['cancel_repay', 'decline_repay']) {
+  for (const action of ['cancel_repay', 'decline_repay', 'request_withdraw', 'cancel_withdraw', 'decline_withdraw']) {
     db.prepare("INSERT INTO loan_events (loan_id, ledger_id, actor_id, action) VALUES ('x', 'L1', 'u1', ?)").run(action);
   }
   assert.throws(() => db.prepare("INSERT INTO loan_events (loan_id, ledger_id, actor_id, action) VALUES ('x', 'L1', 'u1', 'hack')").run(), /CHECK/);

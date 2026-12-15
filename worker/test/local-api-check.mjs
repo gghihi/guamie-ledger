@@ -204,6 +204,23 @@ await call('B', 'POST', `/api/loans/${ra2}/confirm-repay`);
 const raPaid = (await call('A', 'GET', '/api/loans')).data.loans.filter((l) => [ra1, ra2].includes(l.id));
 check('全部已還：確認後還款人記成借出的人', raPaid.every((l) => l.status === 'paid' && l.repaidBy && l.repaidBy.id === (l.lender.id)), raPaid);
 
+// ───── 未還的帳申請撤回（要對方同意）─────
+const wdL = await newLoan('B', { item: '撤回測試' });
+await call('A', 'POST', `/api/loans/${wdL}/approve`);
+const wr1x = await call('A', 'POST', `/api/loans/${wdL}/request-withdraw`);
+check('未還的帳可以申請撤回（還是未還）', wr1x.status === 200 && wr1x.data.loan.status === 'unpaid' && wr1x.data.loan.withdrawRequestedByMe === true, wr1x.data);
+check('申請撤回中不能標記已還款', (await call('A', 'POST', `/api/loans/${wdL}/repay`)).status === 409);
+check('自己不能同意自己的撤回', (await call('A', 'POST', `/api/loans/${wdL}/approve-withdraw`)).status === 403);
+check('對方看到的是「對方申請」', (await call('B', 'GET', '/api/loans')).data.loans.find((l) => l.id === wdL).withdrawRequestedByMe === false);
+const wd1x = await call('B', 'POST', `/api/loans/${wdL}/decline-withdraw`, { reason: '還沒還' });
+check('對方不同意 → 維持未還', wd1x.status === 200 && wd1x.data.loan.status === 'unpaid' && wd1x.data.loan.withdrawRequestedByMe === null, wd1x.data);
+await call('A', 'POST', `/api/loans/${wdL}/request-withdraw`);
+const wc1x = await call('A', 'POST', `/api/loans/${wdL}/cancel-withdraw`);
+check('申請的人可以取消申請', wc1x.status === 200 && wc1x.data.loan.withdrawRequestedByMe === null, wc1x.data);
+await call('A', 'POST', `/api/loans/${wdL}/request-withdraw`);
+const wa1x = await call('B', 'POST', `/api/loans/${wdL}/approve-withdraw`);
+check('對方同意 → 這筆被移除', wa1x.status === 200 && !(await call('A', 'GET', '/api/loans')).data.loans.some((l) => l.id === wdL), wa1x.data);
+
 // ───── 第 8 階段補充：按錯「已還款」時可以退回 ─────
 const u1 = await newLoan('B', { item: '退回測試' });
 await call('A', 'POST', `/api/loans/${u1}/approve`);
