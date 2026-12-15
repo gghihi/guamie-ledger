@@ -4,6 +4,7 @@
 import { parseByRules } from './rules.js';
 import { todayIn, isValidYmd } from './dates.js';
 import { parseWithGemini, GeminiError } from './gemini.js';
+import { classify } from '../categories.js';
 
 export const FIELDS = ['amount', 'direction', 'item', 'date'];
 
@@ -77,6 +78,10 @@ export async function analyze(input, draft, ctx, env = {}, fetchImpl) {
   const today = todayIn(ctx.timeZone);
   const names = buildNames(ctx);
   const before = sanitizeDraft(draft);
+  // 這本帳的分類（沒傳就不做分類建議）
+  const categoryRules = Array.isArray(ctx.categories) ? ctx.categories : [];
+  const categoryNames = categoryRules.map((c) => c.name);
+  let aiCategory = null;
 
   let text = typeof input === 'string' ? input.trim() : (input.text || '').trim();
   const audio = typeof input === 'object' ? input.audio : null;
@@ -90,7 +95,7 @@ export async function analyze(input, draft, ctx, env = {}, fetchImpl) {
 
   if (!forceRules) {
     try {
-      const ai = await parseWithGemini(audio ? { audio } : { text }, { today, names }, env, fetchImpl);
+      const ai = await parseWithGemini(audio ? { audio } : { text }, { today, names, categoryNames }, env, fetchImpl);
       transcript = ai.transcript;
       // 正在追問中（草稿已有內容）時，使用者的回答本來就不完整，不做「是不是借款」的判斷
       const isFollowUp = FIELDS.some((k) => before[k] !== null);
@@ -107,6 +112,7 @@ export async function analyze(input, draft, ctx, env = {}, fetchImpl) {
         };
       }
       parsed = ai;
+      aiCategory = ai.category || null;
     } catch (err) {
       if (!(err instanceof GeminiError)) throw err;
       console.warn('Gemini 失敗，改用規則解析：', err.reason, err.detail || '');
@@ -133,8 +139,14 @@ export async function analyze(input, draft, ctx, env = {}, fetchImpl) {
 
   const fields = merge(before, parsed, text);
   const missing = missingFields(fields);
+  // 分類建議：AI 判斷優先；AI 沒給（或用備用解析）就用關鍵字規則
+  const suggestedCategory = categoryRules.length
+    ? (aiCategory && categoryNames.includes(aiCategory) ? aiCategory : classify(fields.item, categoryRules))
+    : null;
   return {
     fields,
+    categories: categoryNames,
+    suggestedCategory,
     missing,
     question: questionFor(missing, ctx.partner.nickname),
     source,

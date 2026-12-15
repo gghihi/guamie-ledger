@@ -11,7 +11,8 @@ const TABS = [
   { key: 'unpaid', label: '未還', match: (l) => (l.status === 'unpaid' && l.withdrawRequestedByMe === null) || l.status === 'repay_pending' },
   // 「未還」的帳申請撤回中（要對方同意）：集中放這裡，避免和一般未還搞混
   { key: 'withdraw', label: '撤回', match: (l) => l.status === 'unpaid' && l.withdrawRequestedByMe !== null },
-  { key: 'paid', label: '已還', match: (l) => l.status === 'paid' },
+  // 已還只顯示當月（依帳的日期）；更早的在「歷史紀錄」查看，資料都還在
+  { key: 'paid', label: '已還', match: (l) => l.status === 'paid' && String(l.date).slice(0, 7) === todayTaipei().slice(0, 7) },
 ];
 
 const STATUS_NAME = { pending: '待確認', unpaid: '未還', repay_pending: '已還待確認', paid: '已還', rejected: '被否定' };
@@ -107,6 +108,7 @@ export function mountLoanList(container, ctx) {
     const current = TABS.find((t) => t.key === tab);
     const rows = loans.filter(current.match);
     const toApprove = loans.filter((l) => l.status === 'pending' && !l.createdByMe).length;
+    const olderPaid = loans.filter((l) => l.status === 'paid').length - loans.filter((l) => TABS.find((t) => t.key === 'paid').match(l)).length;
     const toConfirm = loans.filter((l) => l.status === 'repay_pending' && l.repayRequestedByMe === false).length;
     const toRepay = loans.filter((l) => l.status === 'unpaid' && l.withdrawRequestedByMe === null).length;
     container.innerHTML = `
@@ -120,6 +122,7 @@ export function mountLoanList(container, ctx) {
         ${tab === 'pending' && toApprove > 0 ? `<button class="btn approve-all" data-act="approve-all">全部同意（${toApprove} 筆）</button>` : ''}
         ${tab === 'unpaid' && toConfirm > 0 ? `<button class="btn approve-all" data-act="confirm-repay-all">全部確認已還（${toConfirm} 筆）</button>` : ''}
         ${tab === 'unpaid' && toRepay > 0 ? `<button class="btn approve-all" data-act="repay-all">全部已還（${toRepay} 筆）</button>` : ''}
+        ${tab === 'paid' && olderPaid > 0 ? `<p class="hint center-text">這裡只顯示本月；更早的 ${olderPaid} 筆已還款請到「歷史紀錄」查看。</p>` : ''}
         ${rows.length ? `<ul class="loans">${rows.map(row).join('')}</ul>` : '<p class="hint center-text empty">這裡還沒有紀錄 🐑</p>'}
       </section>`;
   }
@@ -417,8 +420,10 @@ export function mountLoanList(container, ctx) {
     });
   }
 
-  function edit(l) {
-    const draft = { amount: l.amount, direction: l.lender.isMe ? 'me_lent' : 'partner_lent', item: l.item, date: l.date };
+  async function edit(l) {
+    const draft = { amount: l.amount, direction: l.lender.isMe ? 'me_lent' : 'partner_lent', item: l.item, date: l.date, category: l.category };
+    const cats = await api('/api/categories').then((r) => r.categories.map((c) => c.name)).catch(() => []);
+    if (cats.length && !cats.includes(draft.category)) draft.category = cats[cats.length - 1];
     const { el, close } = openModal(`
       <h2>修改後重送</h2>
       ${l.rejectReason ? `<p class="reason">${esc(partner)}的否定原因：${esc(l.rejectReason)}</p>` : ''}
@@ -430,6 +435,7 @@ export function mountLoanList(container, ctx) {
         </div>
       </div>
       <label class="field">項目<input id="e-item" maxlength="30" value="${esc(draft.item)}" /></label>
+      ${cats.length ? `<label class="field">性質<select id="e-category">${cats.map((c) => `<option value="${esc(c)}" ${c === draft.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}
       <label class="field">日期<input type="date" id="e-date" max="${todayTaipei()}" value="${draft.date}" /></label>
       <div class="row">
         <button class="btn ghost" data-close>取消</button>
@@ -450,6 +456,7 @@ export function mountLoanList(container, ctx) {
           direction: draft.direction,
           item: el.querySelector('#e-item').value.trim(),
           date: el.querySelector('#e-date').value,
+          category: el.querySelector('#e-category')?.value,
         };
         if (!(Number.isInteger(body.amount) && body.amount > 0)) throw new Error('金額要是大於 0 的整數');
         if (!body.item) throw new Error('項目不能空白');

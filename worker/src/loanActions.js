@@ -11,7 +11,7 @@ import { missingFields, sanitizeDraft } from './parse/index.js';
 import { todayIn } from './parse/dates.js';
 import { notify } from './notify.js';
 import { HttpError, json, readJson, nowIso, cleanText } from './util.js';
-import { classifyForLedger } from './categories.js';
+import { resolveCategory } from './categories.js';
 import { requireMyLedger } from './ledgers.js';
 
 /** 讀取一筆借款（只限自己的帳本），找不到就 404 */
@@ -133,14 +133,15 @@ export async function resubmitLoan(request, env, { id }) {
   if (row.created_by !== user.id) throw new HttpError(403, '只有記帳的人可以修改', 'not_allowed');
   if (row.status !== 'rejected') throw stateError(row, '修改重送');
 
-  const fields = sanitizeDraft(await readJson(request));
+  const resubmitBody = await readJson(request);
+  const fields = sanitizeDraft(resubmitBody);
   const missing = missingFields(fields);
   if (missing.length) throw new HttpError(400, `還有欄位沒填好：${missing.map(fieldName).join('、')}`, 'missing_fields');
   if (fields.date > todayIn(env.APP_TIMEZONE || 'Asia/Taipei')) throw new HttpError(400, '日期不能是未來的日子喔', 'future_date');
 
   const lenderId = fields.direction === 'me_lent' ? user.id : lc.partner.id;
   const borrowerId = fields.direction === 'me_lent' ? lc.partner.id : user.id;
-  const category = await classifyForLedger(env, lc.ledgerId, fields.item); // 項目改了就依目前規則重新分類
+  const category = await resolveCategory(env, lc.ledgerId, fields.item, resubmitBody && resubmitBody.category); // 有指定就用指定的，否則依目前規則分類
   const res = await env.DB.prepare(
     `UPDATE loans SET amount = ?, item = ?, loan_date = ?, lender_id = ?, borrower_id = ?, category = ?,
             status = 'pending', reject_reason = NULL, updated_at = ?

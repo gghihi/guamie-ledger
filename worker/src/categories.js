@@ -86,6 +86,16 @@ export async function classifyForLedger(env, ledgerId, item) {
   return classify(item, await loadCategories(env, ledgerId));
 }
 
+/**
+ * 決定一筆帳的分類：使用者（或 AI）指定的分類若是這本帳真的有的名稱就用它，否則依關鍵字規則分類。
+ */
+export async function resolveCategory(env, ledgerId, item, wanted) {
+  const rules = await loadCategories(env, ledgerId);
+  const name = typeof wanted === 'string' ? wanted.trim() : '';
+  if (name && rules.some((r) => r.name === name)) return name;
+  return classify(item, rules);
+}
+
 function safeParseList(json) {
   try {
     const v = JSON.parse(json);

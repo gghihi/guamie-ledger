@@ -171,3 +171,10 @@ test('檢查 Gemini 的回答：負數、未來日期、錯誤方向都會被清
   const out = sanitizeGeminiOutput({ isLoan: true, amount: -5, direction: 'whatever', item: '  ', date: '2999-01-01' }, today);
   assert.deepEqual({ amount: out.amount, direction: out.direction, item: out.item, date: out.date }, { amount: null, direction: null, item: null, date: null });
 });
+
+test('Gemini 回的分類：只接受這本帳有的名稱，其他當作沒判斷', () => {
+  const base = { isLoan: true, amount: 300, direction: 'me_lent', item: '壽司郎', date: null };
+  assert.equal(sanitizeGeminiOutput({ ...base, category: '餐飲' }, today, ['餐飲', '其他']).category, '餐飲');
+  assert.equal(sanitizeGeminiOutput({ ...base, category: '亂寫' }, today, ['餐飲', '其他']).category, null);
+  assert.equal(sanitizeGeminiOutput({ ...base, category: '餐飲' }, today).category, null);
+});

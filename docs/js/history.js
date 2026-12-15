@@ -79,9 +79,11 @@ export function mountHistory(container) {
   }
 
   function detailHtml() {
-    if (selected === null || !data.categories[selected]) return '<p class="hint center-text pie-detail">點圓餅圖或下方分類，看詳細金額與筆數</p>';
+    if (selected === null || !data.categories[selected]) return '<p class="hint center-text pie-detail">點圓餅圖或下方分類，看詳細金額、筆數與品項</p>';
     const c = data.categories[selected];
-    return `<p class="pie-detail on"><span class="dot" style="background:${colorFor(c.name, selected)}"></span><b>${esc(c.name)}</b>：${money(c.amount)}・${c.count} 筆・${c.percent}%</p>`;
+    const items = (c.items || []).map((it) => `<li><span class="it-name">${esc(it.item)}</span><small>${prettyDate(it.date)}</small><span class="it-amt">${money(it.amount)}</span></li>`).join('');
+    return `<p class="pie-detail on"><span class="dot" style="background:${colorFor(c.name, selected)}"></span><b>${esc(c.name)}</b>：${money(c.amount)}・${c.count} 筆・${c.percent}%</p>
+      ${items ? `<ul class="cat-items">${items}</ul>` : ''}`;
   }
 
   function categoriesHtml() {

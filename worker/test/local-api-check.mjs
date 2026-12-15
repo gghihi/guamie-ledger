@@ -204,6 +204,19 @@ await call('B', 'POST', `/api/loans/${ra2}/confirm-repay`);
 const raPaid = (await call('A', 'GET', '/api/loans')).data.loans.filter((l) => [ra1, ra2].includes(l.id));
 check('全部已還：確認後還款人記成借出的人', raPaid.every((l) => l.status === 'paid' && l.repaidBy && l.repaidBy.id === (l.lender.id)), raPaid);
 
+// ───── 記帳時指定分類 ─────
+const parseCat = await call('A', 'POST', '/api/parse', { text: '#備用 午餐 100 我借給咩咩' });
+check('解析回傳分類清單與建議', Array.isArray(parseCat.data.categories) && parseCat.data.categories.includes('餐飲') && parseCat.data.suggestedCategory === '餐飲', parseCat.data);
+const catL = (await call('A', 'POST', '/api/loans', { amount: 120, direction: 'me_lent', item: '壽司郎', date: today, category: '餐飲' })).data.loan;
+check('指定分類 → 用指定的（壽司郎＝餐飲）', catL.category === '餐飲', catL);
+const catL2 = (await call('A', 'POST', '/api/loans', { amount: 120, direction: 'me_lent', item: '壽司郎', date: today, category: '亂寫' })).data.loan;
+check('指定了不存在的分類 → 改用關鍵字規則（其他）', catL2.category === '其他', catL2);
+
+// ───── 歷史紀錄：每個分類附品項清單 ─────
+const hi = await call('A', 'GET', '/api/history');
+const hiFood = (hi.data.categories || []).find((c) => c.name === '餐飲');
+check('歷史紀錄的分類附有品項清單（筆數一致）', !hiFood || (Array.isArray(hiFood.items) && hiFood.items.length === hiFood.count), hi.data.categories);
+
 // ───── 全部確認已還 ─────
 const ca = await newLoan('B', { item: '全確認一' });
 const cb = await newLoan('B', { item: '全確認二' });

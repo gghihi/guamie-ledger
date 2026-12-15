@@ -28,6 +28,7 @@ const RESPONSE_SCHEMA = {
     item: { type: 'STRING', nullable: true, description: '簡短項目名稱，例如「晚餐」「計程車」，最多 15 字；不確定就 null' },
     date: { type: 'STRING', nullable: true, description: 'YYYY-MM-DD；句子沒提到日期就 null' },
     transcript: { type: 'STRING', nullable: true, description: '若輸入是語音，填入聽到的文字；文字輸入則 null' },
+    category: { type: 'STRING', nullable: true, description: '這筆花費屬於哪個分類（只能從系統提供的分類清單挑一個）；無法判斷就 null' },
   },
   required: ['isLoan', 'amount', 'direction', 'item', 'date'],
 };
@@ -48,6 +49,9 @@ function systemPrompt(ctx) {
     '4. 「今天、昨天、上週五、18號」等相對日期，請依今天換算成 YYYY-MM-DD；沒提到日期就填 null，不要自動填今天。只說「上禮拜」「前幾天」「最近」等無法確定是哪一天的說法，也填 null。',
     '5. 金額換成新台幣整數，例如「三百五」→350、「1.5萬」→15000。若有多個數字且無法判斷哪個是金額，填 null。',
     '6. item 只寫簡短名詞，不要包含人名、金額、日期。',
+    ...(ctx.categoryNames && ctx.categoryNames.length
+      ? [`7. category：依 item 的性質，從這份分類清單挑最貼切的一個，名稱要完全一樣：${ctx.categoryNames.join('、')}。例如「壽司郎」「拉麵」是餐飲，「全家咖啡」是飲料。真的都不像才填「其他」；完全無法判斷填 null。`]
+      : []),
   ].join('\n');
 }
 
@@ -148,16 +152,18 @@ async function callModel(input, ctx, env, fetchImpl, { model, timeout, thinking 
   } catch {
     throw new GeminiError('bad_output');
   }
-  return sanitizeGeminiOutput(out, ctx.today);
+  return sanitizeGeminiOutput(out, ctx.today, ctx.categoryNames);
 }
 
 /** 檢查 Gemini 的回答，不合格的欄位一律改成 null（寧可追問，也不要存錯） */
-export function sanitizeGeminiOutput(out, today) {
+export function sanitizeGeminiOutput(out, today, categoryNames = []) {
   if (!out || typeof out !== 'object') throw new GeminiError('bad_output');
   const amount = Number.isInteger(out.amount) && out.amount > 0 && out.amount <= 100000000 ? out.amount : null;
   const direction = ['me_lent', 'partner_lent'].includes(out.direction) ? out.direction : null;
   const item = typeof out.item === 'string' && out.item.trim() ? out.item.trim().slice(0, 30) : null;
   const date = isValidYmd(out.date) && out.date <= today ? out.date : null;
   const transcript = typeof out.transcript === 'string' ? out.transcript.trim().slice(0, 200) : null;
-  return { isLoan: out.isLoan !== false, amount, direction, item, date, transcript };
+  // 分類只接受這本帳真的有的名稱，其他一律當作沒判斷（之後改用關鍵字規則）
+  const category = typeof out.category === 'string' && categoryNames.includes(out.category.trim()) ? out.category.trim() : null;
+  return { isLoan: out.isLoan !== false, amount, direction, item, date, transcript, category };
 }

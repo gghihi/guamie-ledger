@@ -6,7 +6,7 @@
 // 回覆訊息不計入 LINE 免費額度；主動推送（通知）才會計入，見 notify.js。
 
 import { requireUser } from './auth.js';
-import { loadLedgerContext, createLoanCore, parseCtx } from './loans.js';
+import { loadLedgerContext, createLoanCore, parseCtxWithCategories } from './loans.js';
 import { approveCore, rejectCore } from './loanActions.js';
 import { computeSummary } from './summary.js';
 import { analyze, missingFields, questionFor, sanitizeDraft } from './parse/index.js';
@@ -196,8 +196,9 @@ const clearDraft = (env, lineUserId) => env.DB.prepare('DELETE FROM line_drafts 
 async function recordText(env, user, lc, lineUserId, input) {
   if (!input) return text(HELP);
   const draft = await loadDraft(env, lineUserId, lc.ledgerId);
-  const result = await analyze(input, draft.fields, parseCtx(env, lc), env);
-  await saveDraft(env, lineUserId, lc.ledgerId, { fields: result.fields, source: result.source });
+  const result = await analyze(input, draft.fields, await parseCtxWithCategories(env, lc), env);
+  // 分類建議一起存進草稿，確認送出時用（LINE 不提供手動選分類）
+  await saveDraft(env, lineUserId, lc.ledgerId, { fields: { ...result.fields, category: result.suggestedCategory }, source: result.source });
   return draftMessage(env, lc, result.fields, { question: result.question, notice: result.notice });
 }
 
@@ -256,7 +257,7 @@ async function handlePostback(env, user, lc, lineUserId, p) {
     const draft = await loadDraft(env, lineUserId, lc.ledgerId);
     if (!draft.fields) return text('這筆已經處理過了，請重新說一次要記的帳 🐸');
     const fields = sanitizeDraft({ ...draft.fields, [a === 'dir' ? 'direction' : 'date']: p.get('v') });
-    await saveDraft(env, lineUserId, lc.ledgerId, { ...draft, fields });
+    await saveDraft(env, lineUserId, lc.ledgerId, { ...draft, fields: { ...fields, category: draft.fields.category ?? null } });
     return draftMessage(env, lc, fields);
   }
 

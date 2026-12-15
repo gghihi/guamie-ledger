@@ -14,6 +14,8 @@ export function mountRecorder(container, ctx) {
   const partner = ctx.partner.nickname;
   let draft = null;        // 目前的草稿 { amount, direction, item, date }
   let source = 'rules';    // 解析來源
+  let categories = [];     // 這本帳的分類名稱（後端解析時一併回傳）
+  let catTouched = false;  // 使用者有沒有自己選過分類（選過就不再被 AI 的建議蓋掉）
   let channel = 'web';     // 這筆是用打字（web）還是語音（voice）
   let recording = null;    // 錄音中的控制器
 
@@ -79,6 +81,12 @@ export function mountRecorder(container, ctx) {
         <label class="field${miss('item')}">項目
           <input id="f-item" maxlength="30" value="${esc(draft.item ?? '')}" placeholder="例如 晚餐" />
         </label>
+        <label class="field">性質
+          <select id="f-category">
+            ${categories.map((c) => `<option value="${esc(c)}" ${draft.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+          <small class="hint">${catTouched ? '你自己選的' : 'AI 幫你判斷的，可以改'}</small>
+        </label>
         <div class="field${miss('date')}">日期
           <input type="date" id="f-date" max="${today}" value="${draft.date ?? ''}" />
           <div class="quick">
@@ -111,6 +119,11 @@ export function mountRecorder(container, ctx) {
       draft.item = e.target.value.trim() || null;
       refreshState();
     };
+    cardBox.querySelector('#f-category').onchange = (e) => {
+      draft.category = e.target.value;
+      catTouched = true;
+      e.target.nextElementSibling.textContent = '你自己選的';
+    };
     cardBox.querySelector('#f-date').onchange = (e) => {
       draft.date = e.target.value || null;
       refreshState();
@@ -129,6 +142,7 @@ export function mountRecorder(container, ctx) {
     });
     cardBox.querySelector('#d-cancel').onclick = () => {
       draft = null;
+      catTouched = false;
       channel = 'web';
       renderCard();
       say('bot', '好的，這筆先不記 🐸');
@@ -145,6 +159,7 @@ export function mountRecorder(container, ctx) {
         toast('已送出，等對方確認', 'ok');
         playSound('send');
         draft = null;
+        catTouched = false;
         channel = 'web';
         renderCard();
         ctx.onSaved?.();
@@ -167,7 +182,11 @@ export function mountRecorder(container, ctx) {
 
   /** 顯示解析結果（打字和語音共用） */
   function handleResult(result) {
+    const myCategory = draft && draft.category;
     draft = result.fields;
+    categories = result.categories || [];
+    // 自己選過的分類保留；否則用 AI／規則的建議
+    draft.category = catTouched && categories.includes(myCategory) ? myCategory : (result.suggestedCategory || null);
     source = result.source;
     say('bot', result.question || '幫你整理好了，確認沒問題就按「確認送出」！');
     // Gemini 無法使用時的小提示（記帳流程照常）

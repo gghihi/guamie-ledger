@@ -500,3 +500,10 @@ input:focus { border-color: var(--frog); }
 .switch-row input[type="checkbox"]:checked { background: var(--frog); border-color: var(--frog-dark); }
 .switch-row input[type="checkbox"]:checked::after { transform: translateX(22px); }
 .volume-row input[type="range"] { padding: 0; border: none; background: none; accent-color: var(--frog); height: 32px; }
+
+/* 歷史紀錄：點分類後列出的品項 */
+.cat-items { list-style: none; margin: 8px 0 12px; padding: 8px 12px; background: var(--cream, #fff8e8); border-radius: 14px; max-height: 260px; overflow-y: auto; }
+.cat-items li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed rgba(0, 0, 0, 0.12); }
+.cat-items li:last-child { border-bottom: none; }
+.cat-items .it-name { font-weight: 700; word-break: break-all; }
+.cat-items .it-amt { font-weight: 700; }

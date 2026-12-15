@@ -76,6 +76,12 @@ export async function computeHistory(env, ledgerId, meId, period) {
     `SELECT COALESCE(l.category, '${OTHER}') AS name, SUM(l.amount) AS amount, COUNT(*) AS count ${base} GROUP BY name`,
   ).bind(...binds).all();
 
+  // 每個分類底下的品項（點分類時顯示）：新的日期在前
+  const { results: itemRows } = await env.DB.prepare(
+    `SELECT COALESCE(l.category, '${OTHER}') AS cat, l.item, l.amount, l.loan_date ${base} ORDER BY l.loan_date DESC, l.created_at DESC`,
+  ).bind(...binds).all();
+  const itemsOf = (name) => itemRows.filter((r) => r.cat === name).map((r) => ({ item: r.item, amount: r.amount, date: r.loan_date }));
+
   // 每人花費：目前的成員一定列出（沒有花費顯示 0）；已離開的成員有花費才列出
   const names = await nameMap(env, ledgerId);
   const people = [];
@@ -96,7 +102,7 @@ export async function computeHistory(env, ledgerId, meId, period) {
   const order = new Map(rules.map((c, i) => [c.name, c.is_other ? 9999 : i]));
   const total = totals.total;
   const categories = byCategory
-    .map((r) => ({ name: r.name, amount: r.amount, count: r.count, percent: total ? Math.round((r.amount / total) * 100) : 0 })) // 四捨五入到整數 %
+    .map((r) => ({ name: r.name, amount: r.amount, count: r.count, percent: total ? Math.round((r.amount / total) * 100) : 0, items: itemsOf(r.name) })) // 四捨五入到整數 %
     .sort((a, b) => (order.get(a.name) ?? 5000) - (order.get(b.name) ?? 5000) || b.amount - a.amount);
 
   return {
