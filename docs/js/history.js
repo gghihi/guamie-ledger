@@ -191,8 +191,8 @@ export function mountHistory(container) {
       <p>${esc(l.item)} ${money(l.amount)}（${prettyDate(l.date)}）</p>
       <div class="field">這筆是誰還的錢？
         <div class="seg">
-          <button type="button" data-p="${esc(l.borrower.id)}">${esc(l.borrower.name)}<small>欠錢的人</small></button>
-          <button type="button" data-p="${esc(l.lender.id)}">${esc(l.lender.name)}<small>借出的人自己負擔</small></button>
+          <button type="button" data-p="${esc(l.borrower.id)}">${esc(l.borrower.name)}<small>欠錢的人，有還錢</small></button>
+          <button type="button" data-p="${esc(l.lender.id)}">${esc(l.lender.name)}<small>借出的人，算他請客</small></button>
         </div>
       </div>
       <div class="row">

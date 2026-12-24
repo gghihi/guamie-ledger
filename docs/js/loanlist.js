@@ -206,24 +206,34 @@ export function mountLoanList(container, ctx) {
     });
   }
 
-  /** 已還款：確認畫面裡多一個「誰還的錢？」（歷史紀錄的花費算給他），預設是欠錢的人 */
+  /**
+   * 已還款：確認畫面裡多一個「這筆錢最後算誰出的？」（存成 repaidBy，歷史紀錄的花費算給他），預設是欠錢的人。
+   * 兩個選項都會把這筆帳結清，差別只在歷史紀錄把花費算給誰：
+   *   欠錢的人＝他真的把錢還了；借出的人＝不用還了，算借出的人請客。
+   */
   function repay(l) {
     let repaidBy = l.borrower.id;
+    const who = (p) => (p.isMe ? '我' : '他');
     const { el, close } = openModal(`
       <h2>這筆已經還了嗎？</h2>
-      <p>${esc(describe(l))}</p>
-      <div class="field">誰還的錢？<small class="hint">（歷史紀錄的花費會算給他）</small>
+      <p class="multiline"><strong>${esc(l.item)} ${money(l.amount)}</strong><br>${prettyDate(l.date)}・${esc(l.borrower.name)} 欠 ${esc(l.lender.name)}</p>
+      <div class="field">這筆錢最後算誰出的？
         <div class="seg">
-          <button type="button" data-payer="${esc(l.borrower.id)}">${esc(l.borrower.name)}${l.borrower.isMe ? '（我）' : ''}<small>欠錢的人</small></button>
-          <button type="button" data-payer="${esc(l.lender.id)}">${esc(l.lender.name)}${l.lender.isMe ? '（我）' : ''}<small>借出的人自己負擔</small></button>
+          <button type="button" data-payer="${esc(l.borrower.id)}">${esc(l.borrower.name)}${l.borrower.isMe ? '（我）' : ''}<small>${who(l.borrower)}已經把錢還了</small></button>
+          <button type="button" data-payer="${esc(l.lender.id)}">${esc(l.lender.name)}${l.lender.isMe ? '（我）' : ''}<small>不用還了，算${who(l.lender)}請客</small></button>
         </div>
+        <small class="hint" id="payer-effect"></small>
       </div>
-      <p class="hint">標記後要等${esc(partner)}確認，才會移到「已還」。</p>
+      <p class="hint">按「已還款」後，要等${esc(partner)}也確認，這筆才會移到「已還」。</p>
       <div class="row">
         <button class="btn ghost" data-close>取消</button>
         <button class="btn" id="do-repay">已還款</button>
       </div>`);
-    const paint = () => el.querySelectorAll('[data-payer]').forEach((b) => b.classList.toggle('on', b.dataset.payer === repaidBy));
+    const paint = () => {
+      el.querySelectorAll('[data-payer]').forEach((b) => b.classList.toggle('on', b.dataset.payer === repaidBy));
+      const p = repaidBy === l.lender.id ? l.lender : l.borrower;
+      el.querySelector('#payer-effect').textContent = `歷史紀錄會把這 ${money(l.amount)} 算成「${p.name}${p.isMe ? '（我）' : ''}」的花費。`;
+    };
     paint();
     el.querySelectorAll('[data-payer]').forEach((b) => {
       b.onclick = () => {
@@ -251,18 +261,24 @@ export function mountLoanList(container, ctx) {
       <h2>全部 ${list.length} 筆都還了嗎？</h2>
       <p class="multiline">${list.map((x) => `・${esc(x.item)} ${money(x.amount)}（${esc(x.borrower.name)} 欠 ${esc(x.lender.name)}）`).join('<br>')}</p>
       <p><strong>合計 ${money(total)}</strong></p>
-      <div class="field">誰還的錢？<small class="hint">（歷史紀錄的花費會算給他）</small>
+      <div class="field">這些錢最後算誰出的？
         <div class="seg">
-          <button type="button" data-payer="borrower">各筆的欠錢的人<small>一般情況</small></button>
-          <button type="button" data-payer="lender">各筆的借出的人<small>借出的人自己負擔</small></button>
+          <button type="button" data-payer="borrower">欠錢的人<small>錢都已經還了</small></button>
+          <button type="button" data-payer="lender">借錢出去的人<small>都不用還了，算他請客</small></button>
         </div>
+        <small class="hint" id="payer-effect"></small>
       </div>
-      <p class="hint">標記後要等${esc(partner)}確認，才會移到「已還」。</p>
+      <p class="hint">按「全部已還」後，要等${esc(partner)}也確認，這些才會移到「已還」。</p>
       <div class="row">
         <button class="btn ghost" data-close>取消</button>
         <button class="btn" id="do-repay-all">全部已還</button>
       </div>`);
-    const paint = () => el.querySelectorAll('[data-payer]').forEach((b) => b.classList.toggle('on', b.dataset.payer === payer));
+    const paint = () => {
+      el.querySelectorAll('[data-payer]').forEach((b) => b.classList.toggle('on', b.dataset.payer === payer));
+      el.querySelector('#payer-effect').textContent = payer === 'lender'
+        ? '歷史紀錄會把每一筆算成「借錢出去那個人」的花費。'
+        : '歷史紀錄會把每一筆算成「欠錢那個人」的花費。';
+    };
     paint();
     el.querySelectorAll('[data-payer]').forEach((b) => {
       b.onclick = () => {
