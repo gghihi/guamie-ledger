@@ -138,7 +138,8 @@ export function parseByRules(input, ctx) {
   // 依序找出並「挖掉」日期 → 方向 → 金額，剩下的字就是項目
   const date = findDate(text, ctx.today);
   if (date) {
-    result.date = date.date;
+    // 未來日期（例如「明天」）不能記帳：留空讓系統追問日期，和 Gemini 解析的處理一致
+    if (date.date <= ctx.today) result.date = date.date;
     text = text.replace(date.text, '');
   }
   const direction = findDirection(text, ctx.names);

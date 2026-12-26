@@ -144,7 +144,7 @@ async function upsertUser(env, claims) {
 
 /** 第 4 步：網頁用「兌換券＋暗號」換正式通行證 */
 export async function exchangeLoginCode(request, env) {
-  const body = await readJson(request);
+  const body = (await readJson(request)) || {}; // body 是 null 時當成空的，回 401 而不是 500
   const codeHash = await sha256(cleanText(body.login_code, 200));
   const nonceHash = await sha256(cleanText(body.nonce, 200));
 

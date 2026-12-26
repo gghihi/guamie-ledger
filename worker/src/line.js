@@ -161,9 +161,26 @@ async function buildReply(env, ev, lineUserId) {
   }
 }
 
+// 綁定碼只有 6 位數，所以限制每個 LINE 帳號的錯誤次數：10 分鐘內最多猜錯 5 次。
+// 記在記憶體裡（不需要額外的雲端設定）；Worker 重新啟動後會歸零，所以這是「盡力而為」的保護。
+const BIND_FAIL_MAX = 5;
+const BIND_FAIL_WINDOW_MS = 10 * 60 * 1000;
+const bindFails = new Map(); // lineUserId → { count, resetAt }
+
 async function bind(env, lineUserId, code) {
+  const now = Date.now();
+  const rec = bindFails.get(lineUserId);
+  if (rec && rec.resetAt > now && rec.count >= BIND_FAIL_MAX) {
+    return text('綁定碼猜錯太多次了，請 10 分鐘後再試，或到網頁版重新產生一組 🐸');
+  }
   const row = await env.DB.prepare('DELETE FROM line_bind_codes WHERE code = ? RETURNING user_id, expires_at').bind(code).first();
-  if (!row || row.expires_at < nowIso()) return text('綁定碼不正確或已過期，請到網頁版重新產生一組 🐸');
+  if (!row || row.expires_at < nowIso()) {
+    const cur = bindFails.get(lineUserId);
+    if (!cur || cur.resetAt <= now) bindFails.set(lineUserId, { count: 1, resetAt: now + BIND_FAIL_WINDOW_MS });
+    else cur.count += 1;
+    return text('綁定碼不正確或已過期，請到網頁版重新產生一組 🐸');
+  }
+  bindFails.delete(lineUserId);
   await env.DB.batch([
     // 一個 LINE 只綁一個帳號、一個帳號只綁一個 LINE：先清掉舊的
     env.DB.prepare('DELETE FROM line_bindings WHERE line_user_id = ? OR user_id = ?').bind(lineUserId, row.user_id),

@@ -231,8 +231,10 @@ export async function leaveLedger(request, env) {
        ON CONFLICT(ledger_id, user_id) DO UPDATE SET nickname = excluded.nickname, left_at = excluded.left_at`,
     ).bind(ledgerId, user.id, me.nickname || user.displayName || ''),
     env.DB.prepare('DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ?').bind(ledgerId, user.id),
-    // 我原本是建立者：改由留下的人當建立者
-    env.DB.prepare("UPDATE ledger_members SET role = 'owner' WHERE ledger_id = ? AND user_id = ?").bind(ledgerId, others[0].user_id),
+    // 我原本是建立者（role = owner）：改由留下的人當建立者；我是一般成員就不動權限
+    ...(me.role === 'owner'
+      ? [env.DB.prepare("UPDATE ledger_members SET role = 'owner' WHERE ledger_id = ? AND user_id = ?").bind(ledgerId, others[0].user_id)]
+      : []),
     env.DB.prepare('DELETE FROM line_drafts WHERE ledger_id = ? AND line_user_id IN (SELECT line_user_id FROM line_bindings WHERE user_id = ?)').bind(ledgerId, user.id),
   ]);
 

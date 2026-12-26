@@ -41,6 +41,24 @@ async function nameMap(env, ledgerId) {
 }
 
 /** GET /api/history/periods：有紀錄的所有年月與年份（新的在前），附各月已還總額（F1） */
+/**
+ * 把各分類金額換成整數百分比，且加總剛好 100（最大餘數法）。
+ * 白話：先各自取整數部分，剩下的 1%、2% 依「小數點後較大的」優先補上，避免四捨五入後變成 99% 或 101%。
+ * 金額合計是 0 時全部回傳 0。
+ */
+export function percentsOf(amounts) {
+  const sum = amounts.reduce((s, a) => s + Number(a || 0), 0);
+  if (!amounts.length || sum <= 0) return amounts.map(() => 0);
+  const raw = amounts.map((a) => (Number(a || 0) * 100) / sum);
+  const out = raw.map((x) => Math.floor(x));
+  let left = 100 - out.reduce((s, x) => s + x, 0);
+  const order = raw
+    .map((x, i) => ({ i, frac: x - Math.floor(x) }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k].i] += 1;
+  return out;
+}
+
 export async function historyPeriods(request, env) {
   const user = await requireUser(request, env);
   const ledgerId = await requireMyLedger(env, user.id);
@@ -101,8 +119,9 @@ export async function computeHistory(env, ledgerId, meId, period) {
   const rules = await loadCategories(env, ledgerId);
   const order = new Map(rules.map((c, i) => [c.name, c.is_other ? 9999 : i]));
   const total = totals.total;
+  const pcts = percentsOf(byCategory.map((r) => r.amount));
   const categories = byCategory
-    .map((r) => ({ name: r.name, amount: r.amount, count: r.count, percent: total ? Math.round((r.amount / total) * 100) : 0, items: itemsOf(r.name) })) // 四捨五入到整數 %
+    .map((r, i) => ({ name: r.name, amount: r.amount, count: r.count, percent: pcts[i], items: itemsOf(r.name) })) // 整數 %，加總剛好 100
     .sort((a, b) => (order.get(a.name) ?? 5000) - (order.get(b.name) ?? 5000) || b.amount - a.amount);
 
   return {

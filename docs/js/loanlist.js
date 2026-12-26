@@ -426,7 +426,7 @@ export function mountLoanList(container, ctx) {
   }
 
   async function remove(l, btn) {
-    const ok = await confirmDialog({ title: '刪除這筆嗎？', message: `${describe(l)}\n\n刪除後無法復原。`, okText: '刪除' });
+    const ok = await confirmDialog({ title: '刪除這筆嗎？', message: `${describe(l)}\n\n這筆會從清單移除，無法從畫面復原；系統保留的操作紀錄不會被清掉。`, okText: '刪除' });
     if (!ok) return;
     await withBusy(btn, async () => {
       await api(`/api/loans/${l.id}`, { method: 'DELETE' });

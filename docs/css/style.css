@@ -507,3 +507,31 @@ input:focus { border-color: var(--frog); }
 .cat-items li:last-child { border-bottom: none; }
 .cat-items .it-name { font-weight: 700; word-break: break-all; }
 .cat-items .it-amt { font-weight: 700; }
+
+/* ───── 手機版：點的地方至少 44px 高、小字至少 14px（2026-12-25 體檢第 1 項）─────
+   只在螢幕寬度 640px 以下生效，電腦版排版不變 */
+@media (max-width: 640px) {
+  .btn,
+  .btn.tiny,
+  .loan-actions .btn.tiny,
+  .rule-head .btn.tiny,
+  .quick button,
+  .seg button,
+  .tabs button {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .btn.tiny,
+  .loan-actions .btn.tiny,
+  .rule-head .btn.tiny,
+  .quick button {
+    font-size: 0.875rem;
+  }
+  .tag,
+  .cat-chip,
+  .tabs .count,
+  .timeline .when,
+  .seg button small {
+    font-size: 0.875rem;
+  }
+}

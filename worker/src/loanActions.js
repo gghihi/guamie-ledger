@@ -179,6 +179,9 @@ export async function requestRepay(request, env, { id }) {
   return json(request, env, { ok: true, loan: await getLoan(env, lc, id, user.id) });
 }
 
+/** 批次操作（全部已還／全部確認）一次最多幾筆；超過就直接拒絕，不靜默只處理一部分 */
+const MAX_BATCH = 200;
+
 /**
  * POST /api/loans/repay-all：一次把多筆「未還」標記為已還款 → 全部變成「已還待確認」
  *  body.ids   ：確認畫面上列出的那幾筆（只處理這些，避免確認後才冒出來的新帳也被一起標記）
@@ -189,9 +192,10 @@ export async function repayAll(request, env) {
   const user = await requireUser(request, env);
   const lc = await loadLedgerContext(env, user);
   const body = await readJson(request).catch(() => ({}));
-  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(String))].slice(0, 200) : [];
+  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(String))] : [];
   const payer = body && body.payer === 'lender' ? 'lender' : 'borrower';
   if (!ids.length) throw new HttpError(400, '沒有要標記的紀錄', 'no_ids');
+  if (ids.length > MAX_BATCH) throw new HttpError(400, `一次最多只能處理 ${MAX_BATCH} 筆，請分批處理`, 'too_many');
 
   const marks = ids.map(() => '?').join(',');
   const { results: rows } = await env.DB.prepare(
@@ -208,12 +212,27 @@ export async function repayAll(request, env) {
     const repaidBy = payer === 'lender' ? row.lender_id : row.borrower_id;
     statements.push(
       env.DB.prepare(
-        "UPDATE loans SET status = 'repay_pending', repay_requested_by = ?, repaid_by = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'unpaid'",
+        "UPDATE loans SET status = 'repay_pending', repay_requested_by = ?, repaid_by = ?, updated_at = ? WHERE id = ? AND ledger_id = ? AND status = 'unpaid' AND withdraw_requested_by IS NULL",
       ).bind(user.id, repaidBy, now, row.id, lc.ledgerId),
-      logEvent(env, row, user.id, 'request_repay', 'unpaid', 'repay_pending', note),
+      // 紀錄只在上一句真的改到這筆時才寫入：沒改到（例如剛被申請撤回）時 action 會變成 NULL，
+      // 觸發 NOT NULL 錯誤，讓整批一起復原（D1 的 batch 出錯就全部不套用）
+      env.DB.prepare(
+        `INSERT INTO loan_events (loan_id, ledger_id, actor_id, action, from_status, to_status, note, snapshot)
+         SELECT ?, ?, ?,
+                CASE WHEN EXISTS (SELECT 1 FROM loans WHERE id = ? AND status = 'repay_pending' AND repay_requested_by = ? AND updated_at = ?)
+                     THEN 'request_repay' ELSE NULL END,
+                'unpaid', 'repay_pending', ?, ?`,
+      ).bind(row.id, row.ledger_id, user.id, row.id, user.id, now, note, snapshot(row)),
     );
   }
-  await env.DB.batch(statements); // 全部一起成功或一起失敗
+  try {
+    await env.DB.batch(statements); // 全部一起成功或一起失敗
+  } catch (err) {
+    if (/NOT NULL/i.test(String(err && err.message))) {
+      throw new HttpError(409, '有幾筆的狀態剛剛變了（可能對方已處理或正在申請撤回），請重新整理後再試', 'bad_state');
+    }
+    throw err;
+  }
 
   const total = rows.reduce((s, r) => s + Number(r.amount), 0);
   if (rows.length === 1) {
@@ -254,8 +273,9 @@ export async function confirmRepayAll(request, env) {
   const user = await requireUser(request, env);
   const lc = await loadLedgerContext(env, user);
   const body = await readJson(request).catch(() => ({}));
-  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(String))].slice(0, 200) : [];
+  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(String))] : [];
   if (!ids.length) throw new HttpError(400, '沒有要確認的紀錄', 'no_ids');
+  if (ids.length > MAX_BATCH) throw new HttpError(400, `一次最多只能處理 ${MAX_BATCH} 筆，請分批處理`, 'too_many');
 
   const marks = ids.map(() => '?').join(',');
   const { results: rows } = await env.DB.prepare(
